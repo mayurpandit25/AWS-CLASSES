@@ -1,0 +1,850 @@
+﻿PHASE-1
+
+1.create a vpc
+  1.medical-erp-vpc (10.0.0.0/16)
+
+2.create a subnets
+  1.medical-public-a (10.0.1.0/24) - ap-south-1a
+  2.medical-public-b (10.0.2.0/24) - ap-south-1b
+  3.medical-app-a    (10.0.11.0/24) - ap-south-1a
+  4.medical-app-b    (10.0.12.0/24) - ap-south-1b
+  5.medical-private-db-a (10.0.21.0/24) - ap-south-1a
+  6.medical-private-db-b (10.0.22.0/24) - ap-south-1b
+
+Note:
+1.click on public-subnets and enable ipv4 address
+2.also click on vpc and enable dns hostname
+
+3.create an internet gateway and attach to vpc (medical-erp-igw)
+
+4.Allocate two elastic ip address
+  1.medical-nat-eip-a
+  2.medical-nat-eip-b
+
+4.create a nat gateways
+  1.medical-nat-a
+    1.subnet - medical-public-a
+    2.elastic-ip - medical-nat-eip-a
+
+  2.medical-nat-b
+    1.subnet - medical-public-b
+    2.elastic-ip - medical-nat-eip-b
+
+5.create a route tables
+  1.medical-public-rt
+    1.associate medical-public-a and medical-public-b
+    2.add route 0.0.0.0/0 - internet getway
+
+  2.medical-private-app-rt-a
+    1.associate medical-app-a 
+    2.add route 0.0.0.0/0 - medical-nat-a
+
+  2.medical-private-app-rt-b
+    1.associate medical-app-b
+    2.add route 0.0.0.0/0 - medical-nat-b
+
+  3.medical-private-db-rt
+    1.associate medical-private-db-a & medical-private-db-2
+
+=================================================================
+
+PHASE-2
+
+CREATING SECURITY GROUPS
+
+1.medical-alb-sg
+  1.http - 0.0.0.0/0 
+  2.https - 0.0.0.0/0
+
+2.medical-backend-sg
+  1.8081 - medical-alb-sg
+  2.8082 - medical-alb-sg
+  3.8083 - medical-alb-sg
+
+=================================================================
+
+PHASE-4
+
+CREATE IAM ROLE AND CONFIGURE AWS SECRETS
+
+1.create a role (medical-erp-ec2-role)
+  1.AmazonSSMManagedInstanceCore
+  2.CloudWatchAgentServerPolicy
+
+2.create an aws secrets
+  1.open secrets manager
+  2.click on secrets
+  3.click store a new secret
+  4.secret type - other type of secret
+  5.enter the following secret
+    1.MONGODB_URI (MongoDB Atlas connection string)
+    2.JWT_SECRET (Strong JWT secret)
+    3.SEED_ADMIN_EMAIL (Admin email address)
+    4.SEED_ADMIN_PASSWORD (Strong admin password)
+  6.secret name - medical-erp/app-secrets
+  7.create secrets
+
+3.Verify the secrets
+  1.click on medical-erp/app-secrets
+  2.click on retrive secret value
+
+4.Add Secrets Manager permission to the IAM Role
+  1.click on the medical-erp-ec2-role
+  2.click to add permissions
+  3.click on create inlined policy
+  4.select the json
+  5.remove existing permission and enter the policy
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Effect": "Allow",
+      "Action": [
+        "secretsmanager:GetSecretValue"
+      ],
+      "Resource": "YOUR-SECRETS-ARN-HERE"
+    }
+  ]
+}
+  6.policy name - MedicalERPReadAppSecret
+  7.click create policy
+
+5.Verify the permissions in role
+  1.AmazonSSMManagedInstanceCore
+  2.CloudWatchAgentServerPolicy
+  3.MedicalERPReadAppSecret
+
+=================================================================
+
+PHASE-5 
+
+CREATING BACKEND INSTANCES AND CONNECTING WITH SSM
+
+1.cretae a server
+  1.name - medical-user-server
+  2.ami  - ubuntu
+  3.instance-type - t3.small
+  4.vpc - medical-erp-vpc
+  5.subnet - medical-app-a
+  6.public-ip - disable
+  6.sg - medical-backend-sg
+  7.storage - 20GB
+  7.under advance settings
+    1.iam instance profile - medical-erp-ec2-role
+  8.launch ec2
+
+1.cretae a server
+  1.name - medical-product-server
+  2.ami  - ubuntu
+  3.instance-type - t3.small
+  4.vpc - medical-erp-vpc
+  5.subnet - medical-app-b
+  6.public-ip - disable
+  6.sg - medical-backend-sg
+  7.storage - 20GB
+  7.under advance settings
+    1.iam instance profile - medical-erp-ec2-role
+  8.launch ec2
+
+1.cretae a server
+  1.name - medical-order-server
+  2.ami  - ubuntu
+  3.instance-type - t3.small
+  4.vpc - medical-erp-vpc
+  5.subnet - medical-app-a
+  6.public-ip - disable
+  6.sg - medical-backend-sg
+  7.storage - 20GB
+  7.under advance settings
+    1.iam instance profile - medical-erp-ec2-role
+  8.launch ec2
+
+-----------------------------------------------------
+
+CONNECTING MEDICAL-USER-SERVER WITH SSM
+
+  1.open ssm manager
+  2.click on fleet manager
+  3.click on medical-user-server
+  4.click connect
+
+1.sudo apt update
+2.sudo apt install openjdk-17-jdk -y
+3.java --version
+4.cd /opt
+5.sudo git clone -b dev https://github.com/mayurpandit25/edublitz-b2b-medical-erp.git
+6.sudo chown -R ssm-user:ssm-user /opt/edublitz-b2b-medical-erp
+7.cd /opt/edublitz-b2b-medical-erp/user-service
+8.sudo apt install maven -y
+9.mvn --version
+10.cd src/main/resources
+11.vim application.yml
+   1.uri: ${MONGODB_URI}
+   2.secret: ${JWT_SECRET}
+12.sudo apt install awscli -y
+13.aws sts get-caller-identity
+14.aws secretsmanager describe-secret \
+  --secret-id medical-erp/app-secrets \
+  --region ap-south-1
+15.mvn clean package -DskipTests
+16.aws secretsmanager get-secret-value \
+  --secret-id medical-erp/app-secrets \
+  --region ap-south-1 \
+  --query ARN \
+  --output text
+17.sudo mkdir -p /etc/medical-erp
+18.sudo chown root:root /etc/medical-erp
+19.sudo chmod 700 /etc/medical-erp
+20.sudo touch /etc/medical-erp/user-service.env
+21.sudo chown root:root /etc/medical-erp/user-service.env
+22.sudo chmod 600 /etc/medical-erp/user-service.env
+23.Run these command on terminal
+sudo bash -c '
+set -e
+umask 077
+
+SECRET=$(aws secretsmanager get-secret-value \
+  --secret-id medical-erp/app-secrets \
+  --region ap-south-1 \
+  --query SecretString \
+  --output text)
+
+printf "%s" "$SECRET" | jq -e "
+  (.MONGODB_URI | strings | length > 0) and
+  (.JWT_SECRET | strings | length > 0) and
+  (.SEED_ADMIN_EMAIL | strings | length > 0) and
+  (.SEED_ADMIN_PASSWORD | strings | length > 0)
+" >/dev/null
+
+printf "MONGODB_URI=%s\nJWT_SECRET=%s\nSEED_ADMIN_EMAIL=%s\nSEED_ADMIN_PASSWORD=%s\n" \
+  "$(printf "%s" "$SECRET" | jq -r .MONGODB_URI)" \
+  "$(printf "%s" "$SECRET" | jq -r .JWT_SECRET)" \
+  "$(printf "%s" "$SECRET" | jq -r .SEED_ADMIN_EMAIL)" \
+  "$(printf "%s" "$SECRET" | jq -r .SEED_ADMIN_PASSWORD)" \
+  > /etc/medical-erp/user-service.env
+
+chown root:root /etc/medical-erp/user-service.env
+chmod 600 /etc/medical-erp/user-service.env
+unset SECRET
+echo "Environment file created and permissions secured."
+'
+
+24.create the systemd service
+sudo tee /etc/systemd/system/medical-user-service.service > /dev/null <<'EOF'
+[Unit]
+Description=Medical ERP User Service
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=ssm-user
+WorkingDirectory=/opt/edublitz-b2b-medical-erp/user-service
+EnvironmentFile=/etc/medical-erp/user-service.env
+Environment=SERVER_PORT=8081
+ExecStart=/usr/bin/java -jar /opt/edublitz-b2b-medical-erp/user-service/target/user-service-1.0.0.jar
+Restart=on-failure
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target
+EOF
+
+25.sudo systemctl daemon-reload
+26.sudo systemctl enable --now medical-user-service
+27.sudo systemctl status medical-user-service
+28.curl http://localhost:8081/api/v1/actuator/health
+
+-------------------------------------------------------------
+
+CONNECTING MEDICAL-PRODUCT-SERVER WITH SSM
+
+  1.open ssm manager
+  2.click on fleet manager
+  3.click on medical-user-server
+  4.click connect
+
+1.sudo apt update
+2.sudo apt install openjdk-17-jdk -y
+3.java --version
+4.cd /opt
+5.sudo git clone -b dev https://github.com/mayurpandit25/edublitz-b2b-medical-erp.git
+6.sudo chown -R ssm-user:ssm-user /opt/edublitz-b2b-medical-erp
+7.cd /opt/edublitz-b2b-medical-erp/product-service
+8.sudo apt install maven -y
+9.mvn --version
+10.cd src/main/resources
+11.vim application.yml
+   1.uri: ${MONGODB_URI}
+   2.secret: ${JWT_SECRET}
+12.sudo apt install awscli -y
+15.mvn clean package -DskipTests
+
+13.aws sts get-caller-identity
+14.aws secretsmanager describe-secret \
+  --secret-id medical-erp/app-secrets \
+  --region ap-south-1
+
+16.aws secretsmanager get-secret-value \
+  --secret-id medical-erp/app-secrets \
+  --region ap-south-1 \
+  --query ARN \
+  --output text
+
+17.sudo install -d -o root -g root -m 700 /etc/medical-erp
+
+23.Run these command on terminal
+sudo bash <<'SCRIPT'
+set -euo pipefail
+umask 077
+
+SECRET="$(aws secretsmanager get-secret-value \
+  --secret-id medical-erp/app-secrets \
+  --region ap-south-1 \
+  --query SecretString \
+  --output text)"
+
+printf '%s' "$SECRET" | jq -e '
+  (.MONGODB_URI | strings | length > 0) and
+  (.JWT_SECRET | strings | length > 0)
+' >/dev/null
+
+printf 'MONGODB_URI=%s\nJWT_SECRET=%s\n' \
+  "$(printf '%s' "$SECRET" | jq -r '.MONGODB_URI')" \
+  "$(printf '%s' "$SECRET" | jq -r '.JWT_SECRET')" \
+  > /etc/medical-erp/product-service.env
+
+chown root:root /etc/medical-erp/product-service.env
+chmod 600 /etc/medical-erp/product-service.env
+
+unset SECRET
+echo "Product Service environment file created."
+SCRIPT
+
+
+24.create the systemd service
+sudo tee /etc/systemd/system/medical-product-service.service > /dev/null <<'EOF'
+[Unit]
+Description=Medical ERP Product Service
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=ssm-user
+WorkingDirectory=/opt/edublitz-b2b-medical-erp/product-service
+EnvironmentFile=/etc/medical-erp/product-service.env
+Environment=SERVER_PORT=8082
+ExecStart=/usr/bin/java -jar /opt/edublitz-b2b-medical-erp/product-service/target/product-service-1.0.0.jar
+Restart=on-failure
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target
+EOF
+
+25.sudo systemctl daemon-reload
+26.sudo systemctl enable --now medical-product-service
+27.sudo systemctl status medical-product-service
+28.curl http://localhost:8082/api/v1/actuator/health
+
+-----------------------------------------------------------------
+
+CONNECTING MEDICAL-ORDER-SERVER WITH SSM
+
+  1.open ssm manager
+  2.click on fleet manager
+  3.click on medical-user-server
+  4.click connect
+
+1.sudo apt update
+2.sudo apt install openjdk-17-jdk -y
+3.java --version
+4.cd /opt
+5.sudo git clone -b dev https://github.com/mayurpandit25/edublitz-b2b-medical-erp.git
+6.sudo chown -R ssm-user:ssm-user /opt/edublitz-b2b-medical-erp
+7.cd /opt/edublitz-b2b-medical-erp/order-service
+8.sudo apt install maven -y
+9.mvn --version
+10.cd src/main/resources
+11.vim application.yml
+   1.uri: ${MONGODB_URI}
+   2.secret: ${JWT_SECRET}
+12.sudo apt install awscli -y
+15.mvn clean package -DskipTests
+
+13.aws sts get-caller-identity
+14.aws secretsmanager describe-secret \
+  --secret-id medical-erp/app-secrets \
+  --region ap-south-1
+
+16.aws secretsmanager get-secret-value \
+  --secret-id medical-erp/app-secrets \
+  --region ap-south-1 \
+  --query ARN \
+  --output text
+
+17.sudo install -d -o root -g root -m 700 /etc/medical-erp
+
+23.Run these command on terminal
+sudo bash <<'SCRIPT'
+set -euo pipefail
+umask 077
+
+SECRET="$(aws secretsmanager get-secret-value \
+  --secret-id medical-erp/app-secrets \
+  --region ap-south-1 \
+  --query SecretString \
+  --output text)"
+
+printf '%s' "$SECRET" | jq -e '
+  (.MONGODB_URI | strings | length > 0) and
+  (.JWT_SECRET | strings | length > 0)
+' >/dev/null
+
+printf 'MONGODB_URI=%s\nJWT_SECRET=%s\n' \
+  "$(printf '%s' "$SECRET" | jq -r '.MONGODB_URI')" \
+  "$(printf '%s' "$SECRET" | jq -r '.JWT_SECRET')" \
+  > /etc/medical-erp/order-service.env
+
+chown root:root /etc/medical-erp/order-service.env
+chmod 600 /etc/medical-erp/order-service.env
+
+unset SECRET
+echo "Order Service environment file created."
+SCRIPT
+
+24.create the systemd service
+sudo tee /etc/systemd/system/medical-order-service.service > /dev/null <<'EOF'
+[Unit]
+Description=Medical ERP Order Service
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=ssm-user
+WorkingDirectory=/opt/edublitz-b2b-medical-erp/order-service
+EnvironmentFile=/etc/medical-erp/order-service.env
+Environment=SERVER_PORT=8083
+ExecStart=/usr/bin/java -jar /opt/edublitz-b2b-medical-erp/order-service/target/order-service-1.0.0.jar
+Restart=on-failure
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target
+EOF
+
+25.sudo systemctl daemon-reload
+26.sudo systemctl enable --now medical-order-service
+27.sudo systemctl status medical-order-service
+28.curl http://localhost:8083/api/v1/actuator/health
+
+=================================================================
+
+PHASE-6
+
+CREATING ALB AND TARGET GROUPS
+
+CREATING MEDICAL-USER-TG
+  1.name - medical-user-tg
+  2.target type - instances
+  3.protocol - HTTP
+  4.port - 8081
+  5.path - /api/v1/actuator/health
+
+CREATING MEDICAL-PRODUCT-TG
+  1.name - medical-product-tg
+  2.target type - instances
+  3.protocol - HTTP
+  4.port - 8082
+  5.path - /api/v1/actuator/health
+
+CREATING MEDICAL-ORDER-TG
+  1.name - medical-order-tg
+  2.target type - instances
+  3.protocol - HTTP
+  4.port - 8083
+  5.path - /api/v1/actuator/health
+
+CREATE A APPLICATION LOAD BALANCER
+  1.name - medical-erp-alb
+  2.scheme - internet-facing
+  3.vpc - medical-erp-vpc
+  4.subnets - medical-public-a / medical-public-b
+  5.sg - medical-alb-sg
+  6.http port - 80
+  7.tg - medical-user-tg
+  8.create load balancer
+
+CONFIGURE ROUTING FOR PRODUCT AND ORDER SERVICE
+1.adding listner rule for product service
+  1.click on load balancer - medical-erp-alb
+  2.click on listeners and rules
+  3.click on http - 80
+  4.add rule
+  5.path - /api/v1/products*
+  6.tg - medical-product-tg
+  7.priority - 10
+  8.save the rule
+
+1.adding listner rule for order service
+  1.click on load balancer - medical-erp-alb
+  2.click on listeners and rules
+  3.click on http - 80
+  4.add rule
+  5.path - /api/v1/orders*
+  6.tg - medical-order-tg
+  7.priority - 20
+  8.save the rule
+
+TEST
+http://YOUR-ALB-DNS/api/v1/actuator/health
+
+=================================================================
+
+PHASE-7
+
+CREATING AMIs
+
+1.CREATING AMI FOR THE USER SERVICE
+  1.click on medical-user-server
+  2.go to action
+  3.click on image and templates
+  4.click on create image
+  5.image name - medical-user-ami
+  6.reboot instance - keep enabled
+  7.click on create image
+
+1.CREATING AMI FOR THE PRODUCT SERVICE
+  1.click on medical-product-server
+  2.go to action
+  3.click on image and templates
+  4.click on create image
+  5.image name - medical-product-ami
+  6.reboot instance - keep enabled
+  7.click on create image
+
+1.CREATING AMI FOR THE ORDER SERVICE
+  1.click on medical-order-server
+  2.go to action
+  3.click on image and templates
+  4.click on create image
+  5.image name - medical-order-ami
+  6.reboot instance - keep enabled
+  7.click on create image
+
+VERIFY ALL THE AMIs
+  1.medical-user-ami
+  2.medical-product-ami
+  3.medical-order-ami
+
+=================================================================
+
+PHASE-8
+
+CREATING LAUNCH TEMPLATES
+
+1.CREATING LAUNCH TEMPLATE FOR USER SERVICE
+  1.lt name - medical-user-lt
+  2.ami - medical-user-ami
+  3.instance type - t3.small
+  4.sg - medical-backend-sg
+  5.storage - 20GB
+  5.iam instance profile - medical-erp-ec2-role
+  6.create template
+
+
+1.CREATING LAUNCH TEMPLATE FOR PRODUCT SERVICE
+  1.lt name - medical-product-lt
+  2.ami - medical-product-ami
+  3.instance type - t3.small
+  4.sg - medical-backend-sg
+  5.storage - 20GB
+  5.iam instance profile - medical-erp-ec2-role
+  6.create template
+
+
+1.CREATING LAUNCH TEMPLATE FOR ORDER SERVICE
+  1.lt name - medical-order-lt
+  2.ami - medical-order-ami
+  3.instance type - t3.small
+  4.sg - medical-backend-sg
+  5.storage - 20GB
+  5.iam instance profile - medical-erp-ec2-role
+  6.create template
+
+
+VERIFY
+  1.medical-user-lt
+  2.medical-product-lt
+  3.medical-order-lt
+
+=================================================================
+
+PHASE-9
+
+CREATING AUTOSCALING GROUPS
+
+1.CREATING AUTOSCALING GROUP FOR THE USER SERVICE
+  1.name - medical-user-asg
+  2.lt - medical-user-lt
+  3.subnets - medical-app-a & medical-app-b
+  4.click on attach to an existing load balancer
+  5.choose target group - medical-user-tg
+  6.desired - 1
+  7.minimum - 1
+  8.maximum - 2
+  9.enable - elastic load balancing health checks
+  10.create autoscaling group
+
+2.CREATING AUTOSCALING GROUP FOR THE PRODUCT SERVICE
+  1.name - medical-product-asg
+  2.lt - medical-product-lt
+  3.subnets - medical-app-a & medical-app-b
+  4.click on attach to an existing load balancer
+  5.choose target group - medical-product-tg
+  6.desired - 1
+  7.minimum - 1
+  8.maximum - 2
+  9.enable - elastic load balancing health checks
+  10.create autoscaling group
+
+3.CREATING AUTOSCALING GROUP FOR THE ORDER SERVICE
+  1.name - medical-order-asg
+  2.lt - medical-order-lt
+  3.subnets - medical-app-a & medical-app-b
+  4.click on attach to an existing load balancer
+  5.choose target group - medical-order-tg
+  6.desired - 1
+  7.minimum - 1
+  8.maximum - 2
+  9.enable - elastic load balancing health checks
+  10.create autoscaling group
+
+VERIFY
+  1.medical-user-asg
+  2.medical-product-asg
+  3.medical-order-asg
+
+CONFIGURE AUTOMATIC SCALING POLICIES
+
+ATTACH POLICY FOR THE USER-ASG
+  1.click on medical-user-asg
+  2.click on automatic scaling 
+  3.click on create dynamic scaling
+    1.name - target tracking scaling
+    2.select - target tracking sclaing
+    3.metric - average CPU utilization
+    4.target value - 60%
+    5.warm up - 180 seconds
+    6.save the policy
+
+ATTACH POLICY FOR THE PRODUCT-ASG
+  1.click on medical-product-asg
+  2.click on automatic scaling 
+  3.click on create dynamic scaling
+    1.name - target tracking scaling
+    2.select - target tracking sclaing
+    3.metric - average CPU utilization
+    4.target value - 60%
+    5.warm up - 180 seconds
+    6.save the policy
+
+ATTACH POLICY FOR THE ORDER-ASG
+  1.click on medical-order-asg
+  2.click on automatic scaling 
+  3.click on create dynamic scaling
+    1.name - target tracking scaling
+    2.select - target tracking scaling
+    3.metric - average CPU utilization
+    4.target value - 60%
+    5.warm up - 180 seconds
+    6.save the policy
+
+=================================================================
+
+PHASE-11
+
+CREATIING ROUTE53 
+ 
+ 1.go to route 53
+ 2.create hosted zone
+ 3.name - mayurcbz.space
+ 4.create hosted zone
+
+COPY ALL THE NS INTO UR HOSTINGER DNS/NAMESERVERS
+
+=================================================================
+
+PHASE-12
+
+CREATING ACM CERTIFICATES
+
+1.go to ACM
+2.request certificate - api.mayurcbz.space
+3.create record in route53
+4.wait and check its statue - issued
+
+=================================================================
+
+PHASE-13
+
+ATTACHING CERTFICATES TO LOAD BALANCER AND CONFIGURE PATHS
+
+1.go to load balancer
+2.click on medical-erp-alb
+3.click on listeners and rules
+4.click on add listener
+5.protocol - https
+6.port - 443
+7.select cerficate - api.mayurcbz.space
+8.click add or save
+
+CONFIGURE PRODUCT AND ORDER RULE
+
+FOR PRODUCT RULE
+  1.click on https listener
+  2.click on add rules
+  3.condition - path
+  4.path - /api/v1/products*
+  5.tg - medical-product-tg
+  6.priority - 10
+  6.save rule
+
+FOR ORDER RULE
+  1.click on https listener
+  2.click on add rules
+  3.condition - path
+  4.path - /api/v1/orders*
+  5.tg - medical-orders-tg
+  6.priority - 20
+  6.save rule
+
+FOR USER RULE
+  1.click on https listener
+  2.click on add rules
+  3.condition - path
+  4.path - /api/v1/auth*
+  5.tg - medical-user-tg
+  6.priority - 30
+  6.save rule
+
+=================================================================
+
+
+PHASE-14	
+
+CREATE RECORDS IN ROUTE 53
+
+1.click on hosted zone
+2.click on record
+3.record name - api
+4.record type - A
+5.alias - enable
+6.route traffic to - application load balancer
+7.region - ap-south-1
+8.load balancer - medical-erp-alb
+9.routing policy - simple routing
+10.create records
+
+TEST
+https://mayurcbz.space/api/v1/actuator/health
+
+=================================================================
+
+PHASE-15	
+
+FRONTEND DEPLOYMENT
+
+1.create a s3 bucket
+  1.mayurcbz.space
+
+1.create a server
+  1.name - frontend-server
+  2.ami - ubuntu
+  3.key - ubuntu
+  4.vpc - medical-erp-vpc
+  5.subnet - medical-public-a
+  6.create
+
+2.Access the server
+  1.git clone https://github.com/mayurpandit25/edublitz-b2b-medical-erp.git
+  2.git checkout dev
+  3.apt install nodejs npm -y
+  4.node -v
+  5.npm -v
+  6.vim .env.production 
+    VITE_USER_SERVICE_URL="https://api.mayurcbz.space/api/v1"
+    VITE_PRODUCT_SERVICE_URL="https://api.mayurcbz.space/api/v1"
+    VITE_ORDER_SERVICE_URL="https://api.mayurcbz.space/api/v1"
+  7.npm install
+  8.npm run build
+  9.snap install aws-cli --classic
+  10.aws s3 sync dist/ s3://mayurcbz.space/
+  11.aws s3 ls s3://mayurcbz.space
+
+=================================================================
+
+PHASE-16
+
+CREATING CERTIFICATE IN N VIRGINIA
+
+1.go to ACM in n virginia
+2.click on request cerficate
+3.domain name - mayurcbz.space
+4.request certificate
+5.create record in route53
+6.wait and check its status - issued
+
+=================================================================
+
+PHASE-17
+
+CREATING CLOUDFRONT IN N VIRGINIA
+
+1.create a cloudfront in n virginia
+2.name - mayurcbz.space
+3.route53 dns - mayurcbz.space
+4.origin type - s3
+5.origin url - select s3 bucket (mayurcbz.space)
+6.select certificate - mayurcbz.space
+7.create a cloudfront
+
+CONFIGURE CLOUDFRONT
+  1.click on cloudfront
+  2.edit general setting
+  3.click on default root object - index.html
+  4.save 
+
+TEST
+https://cloudfront-dns
+
+=================================================================
+
+TEST-18
+
+CREATING RECORD IN ROUTE53
+
+1.go to route53
+2.create record
+3.record type - A
+4.alias - enabled
+5.choose - cloudfront distribution
+6.select - dns of cloudfront
+7.create a record
+
+TEST
+
+FRONTEND
+https://mayurcbz.space
+
+BACKEND
+https://api.mayurcbz.space/api/v1/actuator/health
+
+=================================================================
+
+
+
+
+
